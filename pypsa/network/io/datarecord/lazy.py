@@ -21,6 +21,7 @@ from duckdb import ConstantExpression as lit
 from duckdb import DuckDBPyConnection, DuckDBPyRelation
 from duckdb import StarExpression as star
 
+from pypsa._future import future_flag
 from pypsa.components.source import InMemorySource
 from pypsa.network.io._common import _coerce_string_dtypes
 from pypsa.network.io.datarecord.build import (
@@ -164,7 +165,10 @@ class RecordSource:
         )
         if not n.has_scenarios:
             both = pd.concat([library, own])
-            both.index = both.index.astype(object)
+            # A `str` library over `object` names concatenates to `object`.
+            both.index = both.index.astype(
+                "str" if future_flag("string_dtype") else object
+            )
             return both
         scenarios = list(n.scenarios)
         both = pd.concat(

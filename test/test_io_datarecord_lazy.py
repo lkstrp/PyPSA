@@ -296,6 +296,9 @@ def test_an_opened_network_exports_to_netcdf(single_revision, tmp_path):
             check_dtype=False,
             check_freq=False,
             check_index_type=False,
+            # Under `future.string_dtype` the netcdf reader keeps `object`
+            # columns, while the opened network gives `str`.
+            check_column_type=False,
             check_names=False,
         )
 
