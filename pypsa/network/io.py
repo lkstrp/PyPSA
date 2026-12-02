@@ -1484,9 +1484,13 @@ class NetworkIOMixin(_NetworkABC):
                             (~pd.isnull(dynamic[attr])).any()
                         ]
                     else:
-                        col_export = dynamic[attr].columns[
-                            (dynamic[attr] != default).any()
-                        ]
+                        keep = (dynamic[attr] != default).any()
+                        # Import falls back to the static value, not the
+                        # default, so keep series that differ from it.
+                        if attr in c.static.columns:
+                            fallback = c.static[attr].reindex(dynamic[attr].columns)
+                            keep |= (dynamic[attr] != fallback).any()
+                        col_export = dynamic[attr].columns[keep]
 
                 if len(col_export) > 0:
                     static = dynamic[attr].reset_index()[col_export]

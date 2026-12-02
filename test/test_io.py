@@ -952,3 +952,48 @@ def test_version_warning(caplog, tmp_path):
     n.export_to_netcdf(fn)
     pypsa.Network(fn)
     assert "Importing network from PyPSA version v0.10.0" in caplog.text
+
+
+requires_tables = pytest.mark.skipif(
+    not tables_installed, reason="PyTables not installed"
+)
+
+
+@pytest.mark.parametrize(
+    ("fmt", "stochastic"),
+    [
+        ("nc", False),
+        ("nc", True),
+        ("csv", False),
+        pytest.param("h5", False, marks=requires_tables),
+        pytest.param("xlsx", False, marks=requires_excel),
+    ],
+)
+def test_roundtrip_keeps_series_equal_to_default_but_not_static(
+    tmp_path, fmt, stochastic
+):
+    # https://github.com/PyPSA/PyPSA/issues/2236
+    n = pypsa.Network()
+    n.set_snapshots(range(3))
+    n.add("Bus", ["a", "b"])
+    n.add("Link", "l", bus0="a", bus1="b", p_nom=10, p_min_pu=-1)
+    if stochastic:
+        n.set_scenarios(["low", "high"])
+    for col in n.c.links.static.index:
+        n.c.links.dynamic.p_min_pu[col] = 0.0
+
+    fn = tmp_path / ("network" if fmt == "csv" else f"network.{fmt}")
+    exporters = {
+        "nc": n.export_to_netcdf,
+        "csv": n.export_to_csv_folder,
+        "h5": n.export_to_hdf5,
+        "xlsx": n.export_to_excel,
+    }
+    exporters[fmt](fn)
+    m = pypsa.Network(fn)
+
+    expected = n.get_switchable_as_dense("Link", "p_min_pu")
+    assert (expected == 0.0).all().all()
+    result = m.get_switchable_as_dense("Link", "p_min_pu")
+    assert (result == 0.0).all().all()
+    assert result.shape == expected.shape
