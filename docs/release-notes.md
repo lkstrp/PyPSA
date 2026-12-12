@@ -58,6 +58,7 @@ SPDX-License-Identifier: CC-BY-4.0
 
 ### Bug Fixes
 
+- **Behavior change**: Fix [`n.optimize.optimize_with_rolling_horizon()`][pypsa.optimization.OptimizationAccessor.optimize_with_rolling_horizon] leaving `e_initial` of stores and `state_of_charge_initial` of storage units at the level seeded for the last window. They now keep the values set before the run, so a second run starts from the same state. Also fix [`optimize_transmission_expansion_iteratively`][pypsa.optimization.OptimizationAccessor.optimize_transmission_expansion_iteratively] leaving extendable lines and DC links fixed, with `s_nom_extendable` / `p_nom_extendable` off, when the final solve raises. (<!-- md:pr XXXX -->)
 - Fix the impedance and magnetising admittance of transformers without a standard type in [`n.import_from_pandapower_net()`][pypsa.network.io.NetworkIOMixin.import_from_pandapower_net]. They were scaled by the inverse rating, and the susceptance had the wrong sign. (<!-- md:pr 2259 -->)
 - Fix the topology matrices on stochastic networks: `n.incidence_matrix()` and the sub-network methods `incidence_matrix()`, `calculate_B_H()`, `calculate_PTDF()` and `calculate_BODF()` raised an error about branches ending at missing buses. They now work on topology that is identical across scenarios. (<!-- md:pr 2232 -->)
 - Fix [`n.merge`][pypsa.Network.merge] filling dynamic output data such as the links' `p0` with default values, even when the data was absent from both input networks. Empty time series are now skipped during the merge.
