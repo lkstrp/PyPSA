@@ -58,6 +58,7 @@ SPDX-License-Identifier: CC-BY-4.0
 
 ### Bug Fixes
 
+- **Behavior change**: [`n.import_from_pandapower_net()`][pypsa.Network.import_from_pandapower_net] now rates lines at `√3 · v_nom · max_i_ka · df · parallel` in both `extra_line_data` modes, the rating pandapower measures `loading_percent` against. Imported line ratings therefore rise by a factor √3, and by `df · parallel` on top, and typed lines no longer arrive with `s_nom=0`. With `extra_line_data=True`, parallel circuits now also scale `r`, `x` and `b`. Transformers are rated `sn_mva · parallel`, so untyped parallel transformers also get the bank impedance, and typed ones get `num_parallel`. See [#2162](https://github.com/PyPSA/PyPSA/issues/2162). (<!-- md:pr XXXX -->)
 - Fix the impedance and magnetising admittance of transformers without a standard type in [`n.import_from_pandapower_net()`][pypsa.network.io.NetworkIOMixin.import_from_pandapower_net]. They were scaled by the inverse rating, and the susceptance had the wrong sign. (<!-- md:pr 2259 -->)
 - Fix the topology matrices on stochastic networks: `n.incidence_matrix()` and the sub-network methods `incidence_matrix()`, `calculate_B_H()`, `calculate_PTDF()` and `calculate_BODF()` raised an error about branches ending at missing buses. They now work on topology that is identical across scenarios. (<!-- md:pr 2232 -->)
 - Fix [`n.merge`][pypsa.Network.merge] filling dynamic output data such as the links' `p0` with default values, even when the data was absent from both input networks. Empty time series are now skipped during the merge.
