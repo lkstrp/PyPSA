@@ -279,11 +279,16 @@ class NetworkTransformMixin(_NetworkABC):
                     standard_attr,
                 )
 
+        names_set = set(names)
+
         def add_suffix(s: Any) -> str:
+            # Keep a label only if it already is a final name and suffixing it
+            # would not give one, so original names ending in the suffix still
+            # get suffixed.
             s = str(s)
-            if s.endswith(suffix):
-                return s
-            return s + suffix
+            if s + suffix in names_set or s not in names_set:
+                return s + suffix
+            return s
 
         for k, v in kwargs.items():
             # Intercept piecewise breakpoint data: a DataFrame whose columns are the curve

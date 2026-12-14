@@ -1224,3 +1224,25 @@ def test_determine_network_topology_missing_bus(end):
     n.c.lines.static.loc["l", end] = "x"
     with pytest.raises(ValueError, match="l at x"):
         n.determine_network_topology()
+
+
+def test_add_suffix_name_already_ends_with_suffix():
+    # Original names that coincidentally end with the suffix still get it (#2277).
+    n = pypsa.Network()
+    n.set_snapshots(range(2))
+    names = ["New York", "Washington DC"]
+    location = pd.Series({"New York": "US", "Washington DC": "US2"})
+    v_mag = pd.DataFrame(1.0, index=n.snapshots, columns=names)
+    n.c.buses.add(name=names, suffix=" DC", location=location, v_mag_pu_set=v_mag)
+    assert list(n.c.buses.static.index) == ["New York DC", "Washington DC DC"]
+    assert n.c.buses.static.location.to_dict() == {
+        "New York DC": "US",
+        "Washington DC DC": "US2",
+    }
+    assert list(n.c.buses.dynamic.v_mag_pu_set.columns) == list(n.c.buses.static.index)
+
+
+def test_add_suffix_series_keyed_by_suffixed_names():
+    n = pypsa.Network()
+    n.add("Bus", ["a", "b"], suffix=" x", x=pd.Series([1.0, 2.0], index=["a x", "b x"]))
+    assert n.c.buses.static.x.to_dict() == {"a x": 1.0, "b x": 2.0}
