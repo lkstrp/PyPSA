@@ -703,6 +703,29 @@ def test_max_growth_constraint_excludes_retired_asset():
     assert int(labels["new"]) in vars_in(2030)
 
 
+def test_max_growth_constraint_skips_periods_without_new_assets():
+    n = pypsa.Network()
+    n.snapshots = pd.MultiIndex.from_product([[2020, 2030], [0]])
+    n.investment_periods = [2020, 2030]
+    n.add("Bus", "bus")
+    n.add("Carrier", "solar", max_growth=10)
+    n.add("Load", "load", bus="bus", p_set=5)
+    n.add(
+        "Generator",
+        "old",
+        bus="bus",
+        carrier="solar",
+        p_nom_extendable=True,
+        build_year=2020,
+        capital_cost=1,
+    )
+    n.optimize.create_model(multi_investment_periods=True)
+    labels = n.model.constraints["Carrier-growth_limit"].labels
+
+    assert labels.sel(Carrier="solar", periods=2020).item() != -1
+    assert labels.sel(Carrier="solar", periods=2030).item() == -1
+
+
 def test_store_primary_energy_and_operational_limit_constraint_without_per_period():
     """Test that Store with primary energy constraint raises NotImplementedError without e_initial_per_period."""
 
