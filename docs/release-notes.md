@@ -62,6 +62,7 @@ SPDX-License-Identifier: CC-BY-4.0
 
 ### Bug Fixes
 
+- Fix the carrier growth limits `max_growth` and `max_relative_growth` in multi-period optimisation. Limited carriers on different component types, such as a Generator and a Link, now each get their own constraint row instead of being added to one carrier's row, and with pandas 3.1 each carrier is no longer bounded by the limits of all other limited carriers. (<!-- md:pr XXXX -->)
 - Fix initially committed modular assets always building one module. (<!-- md:pr 1945 -->)
 - Fix the carrier growth limit with `multi_investment_periods=True` passing rows without capacity terms to the solver with upcoming linopy releases. (<!-- md:pr 2275 -->)
 - Fix the impedance and magnetising admittance of transformers without a standard type in [`n.import_from_pandapower_net()`][pypsa.network.io.NetworkIOMixin.import_from_pandapower_net]. They were scaled by the inverse rating, and the susceptance had the wrong sign. (<!-- md:pr 2259 -->)
