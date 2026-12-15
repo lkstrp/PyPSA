@@ -62,6 +62,7 @@ SPDX-License-Identifier: CC-BY-4.0
 
 ### Bug Fixes
 
+- Typed [Transformers](./user-guide/components/transformers.md) with `num_parallel` other than 1 now get `s_nom` set to the type rating times `num_parallel` when types are applied. Before, they had the impedance of the whole bank but the rating of one unit, and a power flow reset any bank rating set before. Impedances and power flow results are unchanged, but loading and branch flow limits now see the capacity of the bank. (<!-- md:pr XXXX -->)
 - Fix initially committed modular assets always building one module. (<!-- md:pr 1945 -->)
 - Fix the carrier growth limit with `multi_investment_periods=True` passing rows without capacity terms to the solver with upcoming linopy releases. (<!-- md:pr 2275 -->)
 - Fix the impedance and magnetising admittance of transformers without a standard type in [`n.import_from_pandapower_net()`][pypsa.network.io.NetworkIOMixin.import_from_pandapower_net]. They were scaled by the inverse rating, and the susceptance had the wrong sign. (<!-- md:pr 2259 -->)
