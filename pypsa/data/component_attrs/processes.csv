@@ -71,6 +71,7 @@ maintenance_start,series,n/a,0,"Whether a maintenance event begins in the snapsh
 mu_lower,series,currency/MW,n/a,Shadow price of lower `p_nom` limit  $-F \\leq f$. Always non-negative.,Output
 mu_upper,series,currency/MW,n/a,Shadow price of upper `p_nom` limit $f \\leq F$. Always non-negative.,Output
 mu_p_set,series,currency/MWh,n/a,Shadow price of fixed dispatch `p_set`,Output
+mu_status_set,series,currency,n/a,Shadow price of fixed status `status_set`,Output
 mu_ramp_limit_up,series,currency/MWh,n/a,Shadow price of upper ramp up limit,Output
 mu_ramp_limit_down,series,currency/MWh,n/a,Shadow price of lower ramp down limit,Output
 capital_cost_piecewise_opt,float,currency/MW,0.,Optimised capital cost when using piecewise linearisation.,Output

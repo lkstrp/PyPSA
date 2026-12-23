@@ -652,6 +652,7 @@ _COMMITMENT_ATTRS = (
     "down_time_before",
     "ramp_limit_start_up",
     "ramp_limit_shut_down",
+    "status_set",
 )
 
 
