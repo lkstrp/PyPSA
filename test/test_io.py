@@ -165,6 +165,7 @@ class TestCSVDir:
                 "_components.sub_networks.static.obj",
                 "_components.links",
                 "_components.lines",
+                "_solved_snapshots",
             ]
             if n.model is not None
             else []
@@ -393,6 +394,7 @@ class TestNetcdf:
                 "_components.sub_networks.static.obj",
                 "_components.links",
                 "_components.lines",
+                "_solved_snapshots",
             ]
             if n.model is not None
             else []
@@ -527,6 +529,7 @@ class TestHDF5:
                 "_components.sub_networks.static.obj",
                 "_components.links",
                 "_components.lines",
+                "_solved_snapshots",
             ]
             if n.model is not None
             else []
@@ -635,6 +638,7 @@ class TestExcelIO:
                 "_components.sub_networks.static.obj",
                 "_components.links",
                 "_components.lines",
+                "_solved_snapshots",
             ]
             if n.model is not None
             else []
@@ -713,6 +717,7 @@ def test_io_equality(networks_including_solved, tmp_path):
             "_components.sub_networks.static.obj",
             "_components.links",
             "_components.lines",
+            "_solved_snapshots",
         ]
         if n.model is not None
         else []

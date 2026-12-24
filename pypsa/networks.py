@@ -92,6 +92,7 @@ class Network(
     _linearized_uc: int
     _committable_big_m: float | None
     _optimize_window: SnapshotWindow | None
+    _solved_snapshots: pd.Index | None
     iteration: int
 
     # ----------------
@@ -164,6 +165,8 @@ class Network(
         self._multi_invest: int = 0
         self._committable_big_m: float | None = None
         self._optimize_window: SnapshotWindow | None = None
+        # Snapshots of every solution assigned so far, for `fix_optimal_dispatch`
+        self._solved_snapshots: pd.Index | None = None
 
         # Initialize accessors
         self.optimize: OptimizationAccessor = OptimizationAccessor(self)
@@ -1075,6 +1078,7 @@ class Network(
             "_committable_big_m",
             "_objective",
             "_objective_constant",
+            "_solved_snapshots",
             "now",
         ]:
             if attr in vars(self):

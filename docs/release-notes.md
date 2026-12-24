@@ -62,6 +62,7 @@ SPDX-License-Identifier: CC-BY-4.0
 
 ### Bug Fixes
 
+- Fix `n.optimize.fix_optimal_dispatch()` and `n.optimize.fix_optimal_capacities()` changing inputs they did not optimise. The dispatch is now written only for the snapshots that were optimised (across all windows of a rolling horizon) and no longer overwrites the `p_set` of loads, and only active extendable assets become non-extendable. A `p_nom_set` (or `s_nom_set`, `e_nom_set`) on an inactive or non-extendable asset is now skipped instead of raising a `KeyError`. (<!-- md:pr XXXX -->)
 - Fix an error in [`n.optimize()`][pypsa.optimization.OptimizationAccessor.__call__] when all lines or all transformers of a meshed network are inactive.
 - Fix initially committed modular assets always building one module. (<!-- md:pr 1945 -->)
 - Fix the carrier growth limit with `multi_investment_periods=True` passing rows without capacity terms to the solver with upcoming linopy releases. (<!-- md:pr 2275 -->)

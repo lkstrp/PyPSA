@@ -1096,6 +1096,10 @@ class OptimizationAccessor(OptimizationAbstractMixin):
         n = self._n
         m = n.model
         sns = self._window.network_index
+        solved = n.snapshots.isin(sns)
+        if n._solved_snapshots is not None:
+            solved |= n.snapshots.isin(n._solved_snapshots)
+        n._solved_snapshots = n.snapshots[solved]
 
         if not n.c.transformers.empty:
             setpoint = n.get_switchable_as_dense("Transformer", "phase_shift", sns)
@@ -1452,6 +1456,10 @@ class OptimizationAccessor(OptimizationAbstractMixin):
         Use this function when a capacity expansion optimization was
         already performed and a operational optimization should be done
         afterwards.
+
+        Only active extendable assets are touched: their nominal capacity is
+        set to the optimised one and they become non-extendable. Inactive
+        assets keep their capacity and extendability.
         """
         n = self._n
         for c, attr in nominal_attrs.items():
@@ -1459,18 +1467,38 @@ class OptimizationAccessor(OptimizationAbstractMixin):
             ext_i = c.extendables.intersection(c.active_assets)
             ext_b = c.static.index.get_level_values("name").isin(ext_i)
             c.static.loc[ext_b, attr] = c.static.loc[ext_b, attr + "_opt"]
-            c.static[attr + "_extendable"] = False
+            c.static.loc[ext_b, attr + "_extendable"] = False
 
     def fix_optimal_dispatch(self) -> None:
         """Fix dispatch of all assets to optimized values.
 
         Use this function when the optimal dispatch should be used as an
         starting point for power flow calculation (`Network.pf`).
+
+        Copies `p` (one-ports) or `p0` (controllable branches) into `p_set`
+        for every active asset and every snapshot solved so far, across all
+        optimisations (e.g. each window of a rolling horizon). Loads, inactive
+        assets and unsolved snapshots keep their `p_set`.
         """
-        for c in self._n.one_port_components:
-            self._n.components[c].dynamic.p_set = self._n.components[c].dynamic.p
-        for c in self._n.controllable_branch_components:
-            self._n.components[c].dynamic.p_set = self._n.components[c].dynamic.p0
+        n = self._n
+        solved = n._solved_snapshots
+        sns = n.snapshots if solved is None else n.snapshots.intersection(solved)
+        components = [(c, "p") for c in n.one_port_components if c != "Load"] + [
+            (c, "p0") for c in n.controllable_branch_components
+        ]
+        for c, attr in components:
+            comp = n.components[c]
+            result = comp.dynamic[attr]
+            if result.empty:
+                continue
+            # Dense p_set falls back to the static value outside the solved snapshots
+            p_set = comp._as_dynamic("p_set").reindex(index=result.index).copy()
+            # Inactive assets carry a zero-filled result column, skip them
+            cols = result.columns[
+                result.columns.get_level_values("name").isin(comp.active_assets)
+            ]
+            p_set.loc[sns, cols] = result.loc[sns, cols]
+            comp.dynamic.p_set = p_set
 
     def add_load_shedding(
         self,
