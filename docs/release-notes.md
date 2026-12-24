@@ -62,6 +62,7 @@ SPDX-License-Identifier: CC-BY-4.0
 
 ### Bug Fixes
 
+- [`n.import_from_pandapower_net()`][pypsa.Network.import_from_pandapower_net] now imports networks whose buses have no name. Unnamed buses are named after their pandapower index, see [#2162](https://github.com/PyPSA/PyPSA/issues/2162). (<!-- md:pr XXXX -->)
 - Fix an error in [`n.optimize()`][pypsa.optimization.OptimizationAccessor.__call__] when all lines or all transformers of a meshed network are inactive.
 - Fix initially committed modular assets always building one module. (<!-- md:pr 1945 -->)
 - Fix the carrier growth limit with `multi_investment_periods=True` passing rows without capacity terms to the solver with upcoming linopy releases. (<!-- md:pr 2275 -->)
