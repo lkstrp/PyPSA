@@ -62,6 +62,7 @@ SPDX-License-Identifier: CC-BY-4.0
 
 ### Bug Fixes
 
+- Typed [Transformers](./user-guide/components/transformers.md) with `num_parallel` other than 1 now get `s_nom` set to the type rating times `num_parallel` when types are applied. Before, they had the impedance of the whole bank but the rating of one unit, and a power flow reset any bank rating set before. Impedances and power flow results are unchanged, but loading and branch flow limits now see the capacity of the bank. (<!-- md:pr XXXX -->)
 - Fix an error in [`n.optimize()`][pypsa.optimization.OptimizationAccessor.__call__] when all lines or all transformers of a meshed network are inactive.
 - Fix initially committed modular assets always building one module. (<!-- md:pr 1945 -->)
 - Fix the carrier growth limit with `multi_investment_periods=True` passing rows without capacity terms to the solver with upcoming linopy releases. (<!-- md:pr 2275 -->)
