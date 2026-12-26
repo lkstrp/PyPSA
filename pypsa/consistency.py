@@ -711,7 +711,10 @@ def _non_default_names(component: Components, attr: str) -> pd.Index:
     if attr not in component.dynamic or component.dynamic[attr].empty:
         static = component.static[attr]
         differs = (static != default) & ~(static.isna() & pd.isna(default))
-        return component._name_index(differs)
+        if "scenario" in differs.index.names:
+            # static values may vary by scenario: set in any scenario counts
+            differs = differs.groupby(level="name", sort=False).any()
+        return differs.index[differs]
     values = component.da[attr]
     differs = (values != default) & ~(values.isnull() & pd.isna(default))
     differs = differs.any(dim=[dim for dim in differs.dims if dim != "name"])
@@ -849,16 +852,23 @@ def check_generators(component: Components, strict: bool = False) -> None:
                 bad_uc_gens,
             )
 
-        n = component.n
-        p_min_pu = n.get_switchable_as_dense(component.name, "p_min_pu")
+        from pypsa.optimization.durations import (  # noqa: PLC0415
+            flagged_names,
+            ramp_weighting,
+        )
+
+        p_min_pu = component.da.p_min_pu
+        committable = component.da.committable
         for ramp_limit, action in (
             ("ramp_limit_start_up", "starting up"),
             ("ramp_limit_shut_down", "shutting down"),
         ):
-            limit = n.get_switchable_as_dense(component.name, ramp_limit)
-            below = (limit < p_min_pu).any()
-            bad_uc_gens = component.static.index[component.static.committable & below]
-            if not bad_uc_gens.empty:
+            limit = component.da[ramp_limit]
+            if "snapshot" in limit.dims:
+                limit = limit * ramp_weighting(component.n, component.n.snapshots)
+            below = (limit < p_min_pu) & committable
+            bad_uc_gens = flagged_names(below)
+            if bad_uc_gens:
                 _log_or_raise(
                     strict,
                     "The following committable generators have %s below their"
