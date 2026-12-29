@@ -1843,7 +1843,7 @@ class SubNetworkPowerFlowMixin:
             n.c[c.name].dynamic.p.loc[sns, c.static.query("active").index] = c_p_set
 
         # set the power injection at each node
-        n.c.buses.dynamic.p.loc[sns, buses_o] = sum(
+        p_nodal = sum(
             [
                 (
                     (
@@ -1867,6 +1867,8 @@ class SubNetworkPowerFlowMixin:
                 if not c.empty
             ]
         )
+        # pandas writes a frame of several blocks column by column, an array at once
+        n.c.buses.dynamic.p.loc[sns, buses_o] = np.asarray(p_nodal)
 
         if not skip_pre and len(branches_i) > 0:
             self.calculate_B_H(skip_pre=True)

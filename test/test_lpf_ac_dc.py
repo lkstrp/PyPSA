@@ -2,6 +2,8 @@
 #
 # SPDX-License-Identifier: MIT
 
+import cProfile
+import pstats
 from pathlib import Path
 
 import pandas as pd
@@ -106,3 +108,23 @@ def test_lpf_contingency_unaffected_subnetwork():
     p0 = n.lpf_contingency(n.snapshots[0], branch_outages=[("Line", "al0")])
     assert not p0[("Line", "al0")].isna().any()
     equal(p0[("Line", "al0")].to_numpy(), [0.0, 100.0, 30.0, 30.0])
+
+
+def test_lpf_injection_not_written_per_bus():
+    # https://github.com/PyPSA/PyPSA/issues/2330
+    def calls(n_buses):
+        n = pypsa.Network(snapshots=range(3))
+        buses = [f"b{i}" for i in range(n_buses)]
+        n.add("Bus", buses)
+        n.add("Line", buses[1:], bus0=buses[:-1], bus1=buses[1:], x=0.1)
+        # A single generator next to one load per bus makes the summed injection
+        # a frame of several blocks.
+        n.add("Generator", "slack", bus="b0", control="Slack")
+        n.add("Load", buses, bus=buses, p_set=1.0)
+        n.lpf(n.snapshots[:1])
+        profile = cProfile.Profile()
+        profile.runcall(n.lpf, skip_pre=True)
+        return pstats.Stats(profile).total_calls
+
+    # Function calls are deterministic, unlike timings.
+    assert (calls(220) - calls(20)) / 200 < 100
