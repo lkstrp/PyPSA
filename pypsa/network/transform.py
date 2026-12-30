@@ -561,12 +561,17 @@ class NetworkTransformMixin(_NetworkABC):
         inplace : bool, default False
             If True, merge into `n` in-place, otherwise a copy is made.
         with_time : bool, default True
-            If False, only static data is merged.
+            If False, only static data and piecewise curves are merged.
 
         Returns
         -------
         receiving_n : pypsa.Network
             Merged network, or None if inplace=True
+
+        Raises
+        ------
+        NotImplementedError
+            If `other` has piecewise curves and the receiving network has scenarios.
 
         """
         to_skip = {"Network", "SubNetwork", "LineType", "TransformerType"}
@@ -582,6 +587,12 @@ class NetworkTransformMixin(_NetworkABC):
             if not c.static.index.intersection(self.c[c.name].static.index).empty:
                 msg = f"Component {c.name} has overlapping indices, cannot merge networks."
                 raise ValueError(msg)
+            if self.has_scenarios and any(map(c.has_piecewise, c.piecewise)):
+                msg = (
+                    f"Component {c.name} has piecewise attribute data, which cannot be "
+                    "merged into a stochastic network (scenarios)."
+                )
+                raise NotImplementedError(msg)
         if with_time:
             snapshots_aligned = self.snapshots.equals(other.snapshots)
             if not snapshots_aligned:
@@ -617,6 +628,7 @@ class NetworkTransformMixin(_NetworkABC):
             if c.name not in to_iterate_list:
                 continue
             new.add(c.name, c.static.index, **c.static)
+            new.c[c.name]._carry_piecewise_from(c)
             if with_time:
                 for k, v in c.dynamic.items():
                     if not v.empty:

@@ -62,6 +62,9 @@ SPDX-License-Identifier: CC-BY-4.0
 
 ### Bug Fixes
 
+- Fix piecewise curves being lost, and therefore priced at zero, by [`n.copy()`][pypsa.Network.copy] with a selection, [`n.slice_network()`][pypsa.Network.slice_network], [`n.merge()`][pypsa.Network.merge], [`n.rename_component_names()`][pypsa.Network.rename_component_names] and spatial clustering. (<!-- md:pr XXXX -->)
+    - **Behavior change**: Spatial clustering raises `NotImplementedError` when it would aggregate components with piecewise curves.
+    - **Behavior change**: `n.merge()` raises `NotImplementedError` when it would merge piecewise curves into a stochastic network.
 - Fix an error in [`n.optimize()`][pypsa.optimization.OptimizationAccessor.__call__] when all lines or all transformers of a meshed network are inactive.
 - Fix initially committed modular assets always building one module. (<!-- md:pr 1945 -->)
 - Fix the carrier growth limit with `multi_investment_periods=True` passing rows without capacity terms to the solver with upcoming linopy releases. (<!-- md:pr 2275 -->)

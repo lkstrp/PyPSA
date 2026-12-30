@@ -24,7 +24,7 @@ from pypsa.geo import haversine_pts
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterable
 
-    from pypsa import Network
+    from pypsa import Components, Network
 
 logger = logging.getLogger(__name__)
 
@@ -210,6 +210,22 @@ def flatten_multiindex(m: pd.MultiIndex, join: str = " ") -> pd.Index:
     return m if m.nlevels <= 1 else m.to_flat_index().str.join(join).str.strip()
 
 
+def _raise_if_piecewise(c: Components, names: pd.Index) -> None:
+    """Raise if any of the components to be aggregated has a piecewise curve."""
+    affected = {}
+    for attr, df in c.piecewise.items():
+        with_curve = df.columns.unique("name").intersection(names)
+        if not with_curve.empty:
+            affected[attr] = with_curve.tolist()
+    if affected:
+        details = ", ".join(f"'{attr}' of {names}" for attr, names in affected.items())
+        msg = (
+            f"Spatial clustering cannot aggregate {c.name} components with piecewise "
+            f"curves: {details}."
+        )
+        raise NotImplementedError(msg)
+
+
 def aggregateoneport(
     n: Network,
     busmap: dict,
@@ -245,6 +261,11 @@ def aggregateoneport(
     dynamic : dict
         Dictionary of the aggregated dynamic data.
 
+    Raises
+    ------
+    NotImplementedError
+        If a component selected for aggregation has a piecewise curve.
+
     """
     if custom_strategies is None:
         custom_strategies = {}
@@ -262,6 +283,7 @@ def aggregateoneport(
         to_aggregate |= static.bus.isin(buses)
 
     static = static[to_aggregate]
+    _raise_if_piecewise(n.c[c], static.index)
     static = static.assign(bus=static.bus.map(busmap))
 
     output_columns = attrs.index[attrs.static & attrs.status.str.startswith("Output")]
@@ -409,6 +431,11 @@ def aggregatelines(
     dynamic : dict
         Dictionary of DataFrames of the aggregated dynamic data (if with_time is True).
 
+    Raises
+    ------
+    NotImplementedError
+        If a line between different clusters has a piecewise curve.
+
     """
     if custom_strategies is None:
         custom_strategies = {}
@@ -417,6 +444,7 @@ def aggregatelines(
     attrs = n.components["Line"]["defaults"]
     static = n.c["Line"].static
     idx = static.index[static.bus0.map(busmap) != static.bus1.map(busmap)]
+    _raise_if_piecewise(n.c["Line"], idx)
     static = static.loc[idx]
 
     orig_length = static.length
@@ -903,6 +931,11 @@ class SpatialClusteringMixin:
         -------
         n : pypsa.Network
 
+        Raises
+        ------
+        NotImplementedError
+            If components with piecewise curves would be aggregated.
+
         """
         return self.get_clustering_from_busmap(
             busmap,
@@ -937,7 +970,14 @@ class SpatialClusteringMixin:
         aggregate_generators_buses: Iterable | None = None,
         custom_line_groupers: list | None = None,
     ) -> Clustering:
-        """Get a clustering result from a busmap."""
+        """Get a clustering result from a busmap.
+
+        Raises
+        ------
+        NotImplementedError
+            If components with piecewise curves would be aggregated.
+
+        """
         n = self._n
 
         if bus_strategies is None:
@@ -1064,12 +1104,21 @@ class SpatialClusteringMixin:
             ),
             0,
         )
+        length_factor = (new_links.length / n.c.links.static.length).fillna(1)
         if scale_link_capital_costs:
-            new_links["capital_cost"] *= (
-                new_links.length / n.c.links.static.length
-            ).fillna(1)
+            new_links["capital_cost"] *= length_factor
 
         clustered.add("Link", new_links.index, **new_links)
+
+        # No curve is left on an aggregated component at this point
+        for name in n.one_port_components | {"Link"}:
+            clustered.c[name]._carry_piecewise_from(n.c[name])
+        if scale_link_capital_costs:
+            piecewise = clustered.c.links.piecewise
+            curves = piecewise["capital_cost"]
+            factors = length_factor.loc[curves.columns.get_level_values("name")]
+            is_cost = curves.columns.get_level_values("attribute") == "capital_cost"
+            piecewise["capital_cost"] = curves * np.where(is_cost, factors, 1)
 
         if with_time:
             for attr, df in n.c.links.dynamic.items():
@@ -1450,6 +1499,11 @@ def get_clustering_from_busmap(
     -------
     Clustering
         A named tuple containing network, busmap and linemap.
+
+    Raises
+    ------
+    NotImplementedError
+        If components with piecewise curves would be aggregated.
 
     """
     obj = SpatialClusteringMixin()

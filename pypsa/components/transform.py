@@ -17,12 +17,12 @@ import logging
 import re
 from typing import TYPE_CHECKING, Any
 
+import pandas as pd
+
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    import pandas as pd
-
-    from pypsa import Network
+    from pypsa import Components, Network
     from pypsa.definitions.structures import Dict
 
 logger = logging.getLogger(__name__)
@@ -204,6 +204,8 @@ class ComponentsTransformMixin:
         self.static = self.static.rename(index=kwargs)
         for k, v in self.dynamic.items():  # Modify in place
             self.dynamic[k] = v.rename(columns=kwargs)
+        for k, v in self.piecewise.items():
+            self.piecewise[k] = v.rename(columns=kwargs, level="name")
 
         # Rename cross references in network
         col_name = self.name.lower()  # TODO: Generalize
@@ -212,3 +214,29 @@ class ComponentsTransformMixin:
             cols = [c for c in component.static.columns if re_cols.fullmatch(c)]
             if cols and not component.static.empty:
                 component.static[cols] = component.static[cols].replace(kwargs)
+
+    def _carry_piecewise_from(self, source: Components) -> None:
+        """Copy the piecewise curves of `source` for the names present in both components.
+
+        The curves were validated when they were added to `source` and are not
+        validated again. The component must not have curves under a carried name yet.
+
+        Parameters
+        ----------
+        source : pypsa.Components
+            Components of the same type to copy the curves from.
+
+        """
+        names = source.static.index.intersection(self.static.index)
+        for attr, df in source.piecewise.items():
+            carried = df.loc[:, df.columns.get_level_values("name").isin(names)]
+            # Drop the breakpoints that only the curves left behind have
+            carried = carried.dropna(how="all")
+            if carried.empty:
+                continue
+            # Attributes of additional ports have no default frame
+            existing = self.piecewise.get(attr, carried.iloc[:, :0])
+            breakpoints = existing.index.union(carried.index)
+            self.piecewise[attr] = pd.concat(
+                [existing.reindex(breakpoints), carried.reindex(breakpoints)], axis=1
+            )

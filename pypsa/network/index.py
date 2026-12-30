@@ -1225,6 +1225,9 @@ class NetworkIndexMixin(_NetworkABC):
             )
             n.add(c, static.index, **static)
 
+        for component in self.components:
+            n.c[component.name]._carry_piecewise_from(component)
+
         n.set_snapshots(selected_snapshots)
         for c in self.all_components:
             c = n.c[c]

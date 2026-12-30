@@ -1041,6 +1041,7 @@ class Network(
             else:
                 static = component.static
             n.add(component.name, static.index, **static)
+            n.c[component.name]._carry_piecewise_from(component)
 
         # Copy time-varying data, if given
 
