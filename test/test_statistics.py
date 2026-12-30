@@ -1174,3 +1174,113 @@ def test_installed_capex_honours_cost_attribute():
     fom = n.statistics.installed_capex(cost_attribute="fom_cost", drop_zero=False)
     assert default.sum() == 1000.0
     assert fom.sum() == 300.0
+
+
+@pytest.mark.parametrize(
+    ("groupby_time", "expected"),
+    [
+        ("sum", [1 * 10 + 3 * 30, 1 * 20 + 1 * 50]),
+        ("mean", [(1 * 10 + 3 * 30) / 4, (1 * 20 + 1 * 50) / 2]),
+        ("max", [30, 50]),
+        ("min", [10, 20]),
+        (lambda s: s.max() - s.min(), [20, 30]),
+    ],
+    ids=["sum", "mean", "max", "min", "callable"],
+)
+def test_time_aggregation_per_period(dispatched_network, groupby_time, expected):
+    n = dispatched_network(
+        {"gas": [10, 30, 20, 50]}, weightings=[1, 3, 1, 1], carrier="gas"
+    )
+    result = n.statistics.supply(groupby_time=groupby_time)
+    assert result.columns.tolist() == [2030, 2040]
+    assert result.loc[("Generator", "gas")].tolist() == expected
+
+
+@pytest.fixture
+def staggered_network(dispatched_network):
+    """Three wind generators: active, built in the second period, switched off."""
+
+    def build(periods=(2030, 2040), scenarios=None):
+        n = dispatched_network(
+            {"on": [50, 40, 30, 50], "late": [0, 0, 20, 50], "off": [0, 0, 0, 0]},
+            periods=periods,
+            weightings=[1, 3, 1, 2],
+            carrier="wind",
+            build_year=[2030, 2040, 2030],
+            active=[True, True, False],
+        )
+        if scenarios:
+            n.set_scenarios(scenarios)
+        return n
+
+    return build
+
+
+def test_curtailment_excludes_inactive_assets(staggered_network):
+    n = staggered_network()
+    # 2030: on 3 * 10, 2040: on 1 * 20, late 1 * 30
+    result = n.statistics.curtailment(drop_zero=False)
+    assert result.loc[("Generator", "wind")].tolist() == [30, 50]
+
+    by_name = n.statistics.curtailment(groupby=False, drop_zero=False)
+    expected = pd.DataFrame(
+        {2030: [30, np.nan], 2040: [20.0, 30.0]},
+        index=pd.MultiIndex.from_product([["Generator"], ["on", "late"]]),
+    )
+    pd.testing.assert_frame_equal(by_name, expected, check_names=False)
+
+    n.c.generators.dynamic.p.loc[:, "on"] = 50
+    n.c.generators.dynamic.p.loc[2040, "late"] = 50
+    result = n.statistics.curtailment(drop_zero=False)
+    assert result.loc[("Generator", "wind")].tolist() == [0, 0]
+
+
+def test_curtailment_mean_averages_active_assets(staggered_network):
+    n = staggered_network()
+    result = n.statistics.curtailment(groupby_method="mean")
+    assert result.loc[("Generator", "wind")].tolist() == [30, 25]
+
+
+def test_curtailment_excludes_inactive_assets_stochastic(staggered_network):
+    n = staggered_network(scenarios={"low": 0.5, "high": 0.5})
+    result = n.statistics.curtailment(components="Generator", drop_zero=False)
+    assert result.xs("low", level="scenario").loc["wind"].tolist() == [30, 50]
+    assert result.xs("high", level="scenario").loc["wind"].tolist() == [30, 50]
+
+
+@pytest.mark.parametrize("periods", [None, (2030, 2040)], ids=["flat", "periods"])
+def test_curtailment_respects_active_per_scenario(staggered_network, periods):
+    n = staggered_network(periods, scenarios={"low": 0.5, "high": 0.5})
+    n.c.generators.static.loc[("low", "on"), "active"] = False
+    result = n.statistics.curtailment(
+        components="Generator", groupby=False, drop_zero=False
+    )
+    assert ("low", "on") not in result.index
+    assert np.ravel(result.loc[("high", "on")]).tolist() == (
+        [30, 20] if periods else [50]
+    )
+    series = n.statistics.curtailment(
+        components="Generator", groupby=False, groupby_time=False, drop_zero=False
+    )
+    assert series.index.tolist() == result.index.tolist()
+    assert series.loc[("high", "on")].tolist() == [0, 10, 20, 0]
+
+
+@pytest.mark.parametrize("periods", [None, (2030, 2040)], ids=["flat", "periods"])
+def test_time_series_exclude_inactive_assets(staggered_network, periods):
+    n = staggered_network(periods)
+    kwargs = {"components": "Generator", "groupby": False, "drop_zero": False}
+    series = n.statistics.curtailment(groupby_time=False, **kwargs)
+
+    assert series.index.tolist() == ["on", "late"]
+    assert series.loc["on"].tolist() == [0, 10, 20, 0]
+    late = [np.nan, np.nan, 30, 0] if periods else [50, 50, 30, 0]
+    np.testing.assert_array_equal(series.loc["late"], late)
+
+    weighted = series * n.snapshot_weightings.generators
+    aggregated = n.statistics.curtailment(**kwargs)
+    if periods:
+        weighted = weighted.T.groupby(level=0).sum(min_count=1).T
+    else:
+        weighted = weighted.sum(axis=1)
+    np.testing.assert_array_equal(weighted, aggregated)

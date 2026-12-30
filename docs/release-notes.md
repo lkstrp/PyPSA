@@ -62,6 +62,9 @@ SPDX-License-Identifier: CC-BY-4.0
 
 ### Bug Fixes
 
+- Fix [`n.statistics`][pypsa.statistics.StatisticsAccessor] returning wrong values on networks with investment periods or inactive assets. Network collections now report time-aggregated statistics per period instead of repeating the total over all periods. Any `groupby_time` other than `"sum"` and `"mean"`, such as `"max"`, is now applied per period. `groupby_time="mean"` is now normalised per network in collections with a multi-level key. `curtailment()` no longer counts assets that are inactive or not built yet. (<!-- md:pr XXXX -->)
+    - **Behavior change**: With `groupby=False`, assets that are never active no longer have a row, and periods in which an asset is inactive are `NaN` instead of zero, unless several ports of an asset are summed. The same holds for the time series from `groupby_time=False`. `groupby_method="mean"` averages over active assets only.
+    - **Behavior change**: Load-weighted `prices()` return the time-averaged price instead of `NaN` for buses whose assets are all inactive.
 - Fix an error in [`n.optimize()`][pypsa.optimization.OptimizationAccessor.__call__] when all lines or all transformers of a meshed network are inactive.
 - Fix initially committed modular assets always building one module. (<!-- md:pr 1945 -->)
 - Fix the carrier growth limit with `multi_investment_periods=True` passing rows without capacity terms to the solver with upcoming linopy releases. (<!-- md:pr 2275 -->)

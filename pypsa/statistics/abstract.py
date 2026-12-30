@@ -116,7 +116,9 @@ class AbstractStatisticsAccessor(ABC):
 
         if agg == "mean":
             if isinstance(weights.index, pd.MultiIndex):
-                weights = weights.groupby(level=0).transform(lambda w: w / w.sum())
+                # Normalize per network and period, the last level is the timestep
+                levels = list(range(weights.index.nlevels - 1))
+                weights = weights / weights.groupby(level=levels).transform("sum")
             else:
                 weights = weights / weights.sum()
             agg = "sum"
@@ -259,9 +261,9 @@ class AbstractStatisticsAccessor(ABC):
     def _filter_active_assets(
         self, n: Network | NetworkCollection, c: str, obj: Any
     ) -> Any:
-        """For static values iterate over periods and concat values."""
+        """Select active assets, per period with investment periods."""
         if isinstance(obj, pd.DataFrame):
-            return obj
+            return self._mask_inactive_assets(n, c, obj)
         if {"snapshot", "period"} & set(getattr(obj, "dims", ())):
             return obj
         idx = self._get_component_index(obj, c)
@@ -275,6 +277,22 @@ class AbstractStatisticsAccessor(ABC):
             mask = self._align_static(n.c[c].get_active_assets(p))
             per_period[p] = self._select(obj, mask.index[mask].intersection(idx))
         return self._concat_periods(per_period, c)
+
+    def _mask_inactive_assets(
+        self, n: Network | NetworkCollection, c: str, df: pd.DataFrame
+    ) -> pd.DataFrame:
+        """Drop never active assets and set inactive periods to NaN.
+
+        With investment periods, the first column level of `df` is the period.
+        """
+        if not self.is_multi_indexed:
+            active = n.c[c].get_active_assets().reindex(df.index, fill_value=False)
+            return df.loc[active.to_numpy()]
+
+        per_period = {p: n.c[c].get_active_assets(p) for p in n.investment_periods}
+        active = pd.DataFrame(per_period).reindex(df.index, fill_value=False)
+        mask = active[df.columns.get_level_values(0)].to_numpy()
+        return df.where(mask).loc[active.any(axis=1).to_numpy()]
 
     def _filter_bus_carrier(
         self,

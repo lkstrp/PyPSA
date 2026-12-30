@@ -571,3 +571,34 @@ def piecewise_network() -> pypsa.Network:
     )
     n.add("Load", "load", bus="bus1", p_set=[10, 20])
     return n
+
+
+@pytest.fixture
+def dispatched_network():
+    """Build a one-bus network with hand-set generator dispatch, two steps per period."""
+
+    def build(
+        dispatch, periods=(2030, 2040), weightings=1, prices=1, **generator_attrs
+    ):
+        n = pypsa.Network()
+        if periods:
+            n.snapshots = pd.MultiIndex.from_product([periods, [0, 1]])
+            n.investment_periods = periods
+        else:
+            n.snapshots = range(len(next(iter(dispatch.values()))))
+        for col in n.snapshot_weightings:
+            n.snapshot_weightings[col] = np.broadcast_to(weightings, len(n.snapshots))
+        names = pd.Index(dispatch, name="name")
+        n.add("Carrier", ["AC", "wind", "gas"])
+        n.add("Bus", "bus", carrier="AC")
+        n.add("Generator", names, bus="bus", p_nom=50, **generator_attrs)
+        n.c.generators.static["p_nom_opt"] = n.c.generators.static.p_nom
+        n.c.generators.dynamic.p = pd.DataFrame(
+            dispatch, index=n.snapshots, columns=names, dtype=float
+        )
+        n.c.buses.dynamic.marginal_price = pd.DataFrame(
+            {"bus": prices}, index=n.snapshots, dtype=float
+        ).rename_axis(columns="name")
+        return n
+
+    return build

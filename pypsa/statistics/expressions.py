@@ -435,16 +435,41 @@ class StatisticsAccessor(AbstractStatisticsAccessor):
         weights: pd.Series,
         agg: str | Callable,
     ) -> pd.Series | pd.DataFrame:
-        if agg != "sum":
-            return df.agg(agg)
+        """Aggregate over time, per network and per investment period.
 
-        if self._n.is_collection:
-            return self._weighted_sum_per_network(df, weights)
+        Returns assets by period with investment periods, otherwise a series of
+        assets. Collections have the network key in front of the asset index.
+        """
+        if not self._n.is_collection:
+            return self._aggregate_single_network(df, weights, agg)
 
-        if isinstance(weights.index, pd.MultiIndex):
-            return df.multiply(weights, axis=0).groupby(level=0).sum().T
+        n = cast("NetworkCollection", self._n)
+        results = {}
+        for key in n.index:
+            # A KeyError would drop the component for all members
+            if key not in df.columns:
+                continue
+            sub_weights = weights.loc[key]
+            sub_df = df[key].reindex(sub_weights.index)
+            if agg == "sum":
+                sub_df = sub_df.fillna(0)
+            results[key] = self._aggregate_single_network(sub_df, sub_weights, agg)
 
-        return weights @ df
+        if not results:
+            return pd.Series(dtype=float)
+        return pd.concat(results, names=n._index_names)
+
+    @staticmethod
+    def _aggregate_single_network(
+        df: pd.DataFrame, weights: pd.Series, agg: str | Callable
+    ) -> pd.Series | pd.DataFrame:
+        """Aggregate one network over time, only sums are weighted."""
+        if not isinstance(weights.index, pd.MultiIndex):
+            return weights @ df if agg == "sum" else df.agg(agg)
+
+        if agg == "sum":
+            df = df.multiply(weights, axis=0)
+        return df.groupby(level=0).agg(agg).T
 
     def _aggregate_components_groupby(
         self, vals: pd.DataFrame, grouping: dict, agg: Callable | str, c: str

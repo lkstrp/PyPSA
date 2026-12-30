@@ -735,3 +735,190 @@ def test_network_collection_different_snapshot_weightings():
     )
     nc = pypsa.NetworkCollection([n1, n2])
     _assert_collection_matches_individuals(nc, {"weighted": n1, "uniform": n2})
+
+
+PERIOD_STATISTICS = [
+    "supply",
+    "opex",
+    "revenue",
+    "capacity_factor",
+    "market_value",
+    "system_cost",
+]
+
+
+@pytest.fixture
+def pathway_networks(dispatched_network):
+    """Two multi-period networks that differ in dispatch and prices."""
+    attrs = {"carrier": "gas", "marginal_cost": 2, "capital_cost": 1}
+    return {
+        "a": dispatched_network(
+            {"gas": [10, 10, 30, 30]}, prices=[2, 2, 4, 4], **attrs
+        ),
+        "b": dispatched_network(
+            {"gas": [5, 20, 40, 10]},
+            prices=[1, 3, 2, 5],
+            weightings=[1, 3, 2, 1],
+            **attrs,
+        ),
+    }
+
+
+@pytest.mark.parametrize(
+    ("stat", "expected"),
+    [
+        ("supply", [20, 60]),
+        ("opex", [40, 120]),
+        ("revenue", [40, 240]),
+        ("capacity_factor", [0.2, 0.6]),
+        ("market_value", [2, 4]),
+    ],
+)
+def test_collection_statistics_per_period(pathway_networks, stat, expected):
+    nc = pypsa.NetworkCollection([pathway_networks["a"]], index=["a"])
+    result = getattr(nc.statistics, stat)(components="Generator")
+    assert result.columns.tolist() == [2030, 2040]
+    np.testing.assert_allclose(result.loc[("a", "gas")], expected)
+
+
+@pytest.mark.parametrize("members", [["a"], ["a", "b"]], ids=["one", "two"])
+@pytest.mark.parametrize("stat", PERIOD_STATISTICS)
+def test_collection_matches_members_per_period(pathway_networks, members, stat):
+    networks = [pathway_networks[m] for m in members]
+    nc = pypsa.NetworkCollection(networks, index=members)
+    result = getattr(nc.statistics, stat)(components="Generator")
+    for member, n in zip(members, networks, strict=True):
+        expected = getattr(n.statistics, stat)(components="Generator")
+        pd.testing.assert_frame_equal(
+            result.xs(member, level="network"), expected, check_names=False
+        )
+
+
+@pytest.mark.parametrize(
+    ("groupby_time", "expected"),
+    [
+        ("mean", {"a": [10, 30], "b": [16.25, 30]}),
+        ("max", {"a": [10, 30], "b": [20, 40]}),
+        ("min", {"a": [10, 30], "b": [5, 10]}),
+        (lambda s: s.max() - s.min(), {"a": [0, 0], "b": [15, 30]}),
+    ],
+    ids=["mean", "max", "min", "callable"],
+)
+def test_collection_time_aggregation_per_period(
+    pathway_networks, groupby_time, expected
+):
+    nc = pypsa.NetworkCollection(
+        list(pathway_networks.values()), index=list(pathway_networks)
+    )
+    result = nc.statistics.supply(
+        components="Generator", groupby_time=groupby_time, drop_zero=False
+    )
+    for member, values in expected.items():
+        assert result.loc[(member, "gas")].tolist() == values
+
+
+def test_collection_multilevel_key_mean(dispatched_network):
+    """The mean is normalised per network, not per first level of the key."""
+    index = pd.MultiIndex.from_tuples(
+        [("low", 1), ("low", 2), ("high", 1)], names=["demand", "year"]
+    )
+    dispatch = [[10, 20], [30, 50], [5, 5]]
+    networks = [
+        dispatched_network({"gas": p}, periods=None, weightings=[1, 3], carrier="gas")
+        for p in dispatch
+    ]
+    nc = pypsa.NetworkCollection(networks, index=index)
+    result = nc.statistics.supply(components="Generator", groupby_time="mean")
+    assert result.index.names == ["demand", "year", "carrier"]
+    assert result.xs("gas", level="carrier").to_dict() == {
+        ("low", 1): 17.5,
+        ("low", 2): 45,
+        ("high", 1): 5,
+    }
+
+
+@pytest.mark.parametrize("periods", [None, (2030, 2040)], ids=["flat", "periods"])
+@pytest.mark.parametrize(
+    ("groupby_time", "expected"), [("sum", [3, 7]), ("max", [2, 4])]
+)
+def test_collection_member_without_component(
+    dispatched_network, periods, groupby_time, expected
+):
+    """Members without links do not remove the links of the others."""
+    networks = [
+        dispatched_network({"gas": [1, 2, 3, 4]}, periods=periods, carrier="gas")
+        for _ in range(3)
+    ]
+    n = networks[1]
+    n.add("Link", "link", bus0="bus", bus1="bus", carrier="AC", p_nom=10)
+    n.c.links.dynamic.p1 = pd.DataFrame(
+        {"link": [-1.0, -2.0, -3.0, -4.0]}, index=n.snapshots
+    ).rename_axis(columns="name")
+    nc = pypsa.NetworkCollection(networks, index=["a", "b", "c"])
+
+    result = nc.statistics.supply(
+        components="Link", at_port=1, groupby_time=groupby_time
+    )
+    if periods is None:
+        expected = [10] if groupby_time == "sum" else [4]
+    assert result.index.tolist() == [("b", "AC")]
+    assert np.ravel(result.loc[("b", "AC")]).tolist() == expected
+
+
+@pytest.fixture
+def staggered_networks(dispatched_network):
+    """Two networks that switch off different generators and share a late one."""
+    names = ["on", "late", "off"]
+    inactive = {"a": "off", "b": "on"}
+    return {
+        member: dispatched_network(
+            {"on": [50, 40, 30, 50], "late": [0, 0, 20, 50], "off": [0, 10, 0, 10]},
+            weightings=[1, 3, 1, 2],
+            carrier="wind",
+            marginal_cost=2,
+            capital_cost=1,
+            build_year=[2030, 2040, 2030],
+            active=[name != off for name in names],
+        )
+        for member, off in inactive.items()
+    }
+
+
+def test_collection_curtailment_excludes_inactive_assets(staggered_networks):
+    nc = pypsa.NetworkCollection(
+        list(staggered_networks.values()), index=list(staggered_networks)
+    )
+    result = nc.statistics.curtailment(components="Generator", drop_zero=False)
+    # a: 2030 on 3 * 10, 2040 on 20 + late 30
+    assert result.loc[("a", "wind")].tolist() == [30, 50]
+    # b: 2030 off 50 + 3 * 40, 2040 off 50 + 2 * 40 + late 30
+    assert result.loc[("b", "wind")].tolist() == [170, 160]
+
+
+@pytest.mark.parametrize("groupby_time", ["sum", "mean", "max", False])
+@pytest.mark.parametrize("groupby", ["carrier", False])
+@pytest.mark.parametrize("stat", [*PERIOD_STATISTICS, "curtailment", "energy_balance"])
+def test_collection_matches_members_with_inactive_assets(
+    staggered_networks, stat, groupby, groupby_time
+):
+    if stat == "system_cost" and groupby_time is False:
+        pytest.skip("system_cost does not support time series")
+    nc = pypsa.NetworkCollection(
+        list(staggered_networks.values()), index=list(staggered_networks)
+    )
+    kwargs = {
+        "components": "Generator",
+        "groupby": groupby,
+        "groupby_time": groupby_time,
+        "drop_zero": False,
+    }
+    result = getattr(nc.statistics, stat)(**kwargs)
+    for member, n in staggered_networks.items():
+        expected = getattr(n.statistics, stat)(**kwargs)
+        pd.testing.assert_frame_equal(
+            result.xs(member, level="network"),
+            expected,
+            check_names=False,
+            check_like=True,
+            check_index_type=False,
+        )
