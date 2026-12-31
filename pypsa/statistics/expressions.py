@@ -429,6 +429,24 @@ class StatisticsAccessor(AbstractStatisticsAccessor):
             result.index = result.index.set_names(name, level=i)
         return result
 
+    def _weighted_sum_per_network_and_period(
+        self, df: pd.DataFrame, weights: pd.Series
+    ) -> pd.DataFrame:
+        """Compute weighted sums per network of a collection, with periods as columns."""
+        n = cast("NetworkCollection", self._n)
+
+        results = {}
+        for key in n.index:
+            # Members without this component have no columns
+            if not df.empty and key not in df.columns:
+                continue
+            sub_weights = weights.loc[key]
+            sub_df = df[key].reindex(sub_weights.index).fillna(0)
+            weighted = sub_df.multiply(sub_weights, axis=0)
+            results[key] = weighted.groupby(level="period").sum().T
+
+        return pd.concat(results, names=n._index_names)
+
     def _aggregate_with_weights(
         self,
         df: pd.DataFrame,
@@ -439,6 +457,8 @@ class StatisticsAccessor(AbstractStatisticsAccessor):
             return df.agg(agg)
 
         if self._n.is_collection:
+            if self._n.has_investment_periods:
+                return self._weighted_sum_per_network_and_period(df, weights)
             return self._weighted_sum_per_network(df, weights)
 
         if isinstance(weights.index, pd.MultiIndex):

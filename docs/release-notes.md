@@ -62,6 +62,7 @@ SPDX-License-Identifier: CC-BY-4.0
 
 ### Bug Fixes
 
+- Fix [statistics](./user-guide/statistics.md) of a [`NetworkCollection`][pypsa.NetworkCollection] differing from those of its member networks in two cases. With investment periods, every period showed the total over all periods. With a multi-level index, averages such as `capacity_factor` or `groupby_time="mean"` were divided by the weights of all networks sharing the first index level. Reported numbers change in both cases. (<!-- md:pr XXXX -->)
 - Fix an error in [`n.optimize()`][pypsa.optimization.OptimizationAccessor.__call__] when all lines or all transformers of a meshed network are inactive.
 - Fix initially committed modular assets always building one module. (<!-- md:pr 1945 -->)
 - Fix the carrier growth limit with `multi_investment_periods=True` passing rows without capacity terms to the solver with upcoming linopy releases. (<!-- md:pr 2275 -->)

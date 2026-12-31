@@ -116,7 +116,9 @@ class AbstractStatisticsAccessor(ABC):
 
         if agg == "mean":
             if isinstance(weights.index, pd.MultiIndex):
-                weights = weights.groupby(level=0).transform(lambda w: w / w.sum())
+                # Normalise within each network and period, the last level is the timestep
+                levels = list(range(weights.index.nlevels - 1))
+                weights = weights / weights.groupby(level=levels).transform("sum")
             else:
                 weights = weights / weights.sum()
             agg = "sum"

@@ -677,20 +677,27 @@ def test_network_collection_bus_carrier_filter(
 
 def _assert_collection_matches_individuals(
     nc: pypsa.NetworkCollection,
-    networks: dict[str, pypsa.Network],
+    networks: dict[str | tuple, pypsa.Network],
+    methods: tuple[str, ...] = ("supply", "opex", "energy_balance"),
+    **kwargs,
 ) -> None:
     """Assert that collection statistics match individual network statistics."""
-    for method in ["supply", "opex", "energy_balance"]:
-        nc_result = getattr(nc.statistics, method)()
+    levels = list(nc.index.names)
+    for method in methods:
+        nc_result = getattr(nc.statistics, method)(**kwargs)
         assert not nc_result.empty
 
         for label, n in networks.items():
-            individual = getattr(n.statistics, method)()
-            from_collection = nc_result.xs(label, level="network")
-            np.testing.assert_allclose(
-                from_collection.sort_index().values,
-                individual.sort_index().values,
-                err_msg=f"{method} mismatch for network '{label}'",
+            individual = getattr(n.statistics, method)(**kwargs)
+            key = label if isinstance(label, tuple) else (label,)
+            from_collection = nc_result.xs(key, level=levels)
+            pd.testing.assert_frame_equal(
+                pd.DataFrame(from_collection).sort_index(),
+                pd.DataFrame(individual).sort_index(),
+                check_names=False,
+                check_index_type=False,
+                check_column_type=False,
+                obj=f"{method} of network {label!r}",
             )
 
 
@@ -735,3 +742,202 @@ def test_network_collection_different_snapshot_weightings():
     )
     nc = pypsa.NetworkCollection([n1, n2])
     _assert_collection_matches_individuals(nc, {"weighted": n1, "uniform": n2})
+
+
+def test_network_collection_multiindex_mean():
+    """Averages do not depend on how many networks share an index level."""
+    sns = pd.date_range("2020-01-01", periods=3, freq="h")
+    n1 = mock_single_bus_dispatch("n1", sns, p_set=[10, 20, 30])
+    n2 = mock_single_bus_dispatch("n2", sns, p_set=[40, 50, 90], weightings=[2])
+    index = pd.MultiIndex.from_tuples(
+        [("low", 2030), ("low", 2040)], names=["scenario", "year"]
+    )
+    nc = pypsa.NetworkCollection([n1, n2], index=index)
+    networks = dict(zip(index, [n1, n2], strict=True))
+
+    mean = nc.statistics.supply(groupby_time="mean")
+    np.testing.assert_allclose(mean.xs(2030, level="year"), 20)
+    np.testing.assert_allclose(mean.xs(2040, level="year"), 60)
+
+    _assert_collection_matches_individuals(nc, networks, methods=("supply",))
+    _assert_collection_matches_individuals(
+        nc, networks, methods=("supply",), groupby_time="mean"
+    )
+    _assert_collection_matches_individuals(nc, networks, methods=("capacity_factor",))
+
+
+PERIOD_METHODS = (
+    "supply",
+    "withdrawal",
+    "energy_balance",
+    "transmission",
+    "opex",
+    "revenue",
+    "curtailment",
+    "capacity_factor",
+    "market_value",
+)
+
+
+def solved_multi_period_network(
+    load: list[float], late_asset: bool = False, scenarios: dict | None = None
+) -> pypsa.Network:
+    """Solve a two-bus network with wind, gas and a line over 2030 and 2040."""
+    n = pypsa.Network()
+    n.set_snapshots(pd.RangeIndex(3))
+    n.investment_periods = [2030, 2040]
+    n.investment_period_weightings["objective"] = [1, 0.5]
+    n.add("Carrier", ["AC", "gas", "wind", "solar"])
+    n.add("Bus", ["bus0", "bus1"], carrier="AC")
+    n.add("Line", "line", bus0="bus0", bus1="bus1", x=0.1, r=0.01, s_nom=60)
+    n.add(
+        "Generator",
+        "wind",
+        bus="bus0",
+        carrier="wind",
+        p_nom=100,
+        marginal_cost=1,
+        p_max_pu=pd.Series([0.2, 0.9, 0.5, 0.8, 0.1, 0.7], index=n.snapshots),
+    )
+    n.add("Generator", "gas", bus="bus1", carrier="gas", p_nom=200, marginal_cost=20)
+    if late_asset:
+        n.add(
+            "Generator",
+            "solar",
+            bus="bus1",
+            carrier="solar",
+            p_nom=15,
+            marginal_cost=0.5,
+            build_year=2040,
+            lifetime=20,
+        )
+    n.add("Load", "load", bus="bus1", p_set=pd.Series(load, index=n.snapshots))
+    if scenarios:
+        n.set_scenarios(scenarios)
+        n.c.loads.dynamic.p_set["high"] *= 1.2
+    status, _ = n.optimize(solver_name="highs", multi_investment_periods=True)
+    assert status == "ok"
+    n.snapshot_weightings.loc[:, :] = np.array([[1, 2, 3, 2, 1, 4]]).T
+    return n
+
+
+@pytest.fixture(scope="module")
+def multi_period_networks():
+    """Two solved networks, the second with an extra asset built in 2040."""
+    return {
+        "base": solved_multi_period_network([40, 50, 60, 80, 90, 100]),
+        "late": solved_multi_period_network([30, 70, 45, 95, 65, 120], late_asset=True),
+    }
+
+
+@pytest.fixture(scope="module")
+def multi_period_collection(multi_period_networks):
+    return pypsa.NetworkCollection(
+        list(multi_period_networks.values()),
+        index=pd.Index(list(multi_period_networks), name="network"),
+    )
+
+
+def test_network_collection_periods_known_values():
+    """Each period column holds the values of that period only."""
+    sns = pd.MultiIndex.from_product(
+        [[2030, 2040], range(3)], names=["period", "timestep"]
+    )
+    n = mock_single_bus_dispatch("n", sns, [10, 20, 30, 40, 50, 60], marginal_cost=2)
+    n.investment_period_weightings["objective"] = [1, 0.5]
+    stats = pypsa.NetworkCollection([n]).statistics
+
+    expected = {
+        "supply": (stats.supply(), [60, 150]),
+        "supply mean": (stats.supply(groupby_time="mean"), [20, 50]),
+        "opex": (stats.opex(), [120, 150]),
+        "system_cost": (stats.system_cost(), [120, 150]),
+    }
+    for name, (result, values) in expected.items():
+        assert list(result.columns) == [2030, 2040]
+        generator = result.xs("Generator", level="component")
+        np.testing.assert_allclose(generator.to_numpy(), [values], err_msg=name)
+
+
+@pytest.mark.parametrize("method", [*PERIOD_METHODS, "system_cost"])
+def test_network_collection_periods_sum(
+    multi_period_collection, multi_period_networks, method
+):
+    _assert_collection_matches_individuals(
+        multi_period_collection, multi_period_networks, methods=(method,)
+    )
+
+
+@pytest.mark.parametrize("method", PERIOD_METHODS)
+def test_network_collection_periods_mean(
+    multi_period_collection, multi_period_networks, method
+):
+    _assert_collection_matches_individuals(
+        multi_period_collection,
+        multi_period_networks,
+        methods=(method,),
+        groupby_time="mean",
+    )
+
+
+def test_network_collection_periods_late_asset(
+    multi_period_collection, multi_period_networks
+):
+    """An asset built in 2040 in one member is reported for that member only."""
+    _assert_collection_matches_individuals(
+        multi_period_collection,
+        multi_period_networks,
+        methods=("supply",),
+        groupby=False,
+    )
+    supply = multi_period_collection.statistics.supply(groupby=False)
+    solar = supply.xs("solar", level="name")
+    assert list(solar.index.get_level_values("network")) == ["late"]
+    assert solar[2030].fillna(0).eq(0).all()
+    assert solar[2040].gt(0).all()
+
+
+def test_network_collection_periods_component_in_one_member(multi_period_networks):
+    """A component type that only one member has is still reported for it."""
+    base = multi_period_networks["base"]
+    store = solved_multi_period_network([40, 50, 60, 80, 90, 100])
+    store.add("Store", "store", bus="bus1", carrier="gas", e_nom=10)
+    store.c.stores.dynamic.p["store"] = [1.0, 2, 3, 4, 5, 6]
+    nc = pypsa.NetworkCollection(
+        [base, store], index=pd.Index(["base", "store"], name="network")
+    )
+
+    supply = nc.statistics.supply(components="Store")
+    # Snapshot weightings are 1, 2, 3 in 2030 and 2, 1, 4 in 2040
+    np.testing.assert_allclose(supply.to_numpy(), [[14, 37]])
+    _assert_collection_matches_individuals(
+        nc, {"base": base, "store": store}, methods=("supply", "energy_balance")
+    )
+
+
+@pytest.mark.parametrize("groupby_time", ["sum", "mean"])
+def test_network_collection_periods_multiindex(multi_period_networks, groupby_time):
+    index = pd.MultiIndex.from_tuples(
+        [("low", "a"), ("low", "b")], names=["policy", "variant"]
+    )
+    members = list(multi_period_networks.values())
+    nc = pypsa.NetworkCollection(members, index=index)
+    _assert_collection_matches_individuals(
+        nc,
+        dict(zip(index, members, strict=True)),
+        methods=("supply",),
+        groupby_time=groupby_time,
+    )
+
+
+def test_network_collection_periods_stochastic():
+    scenarios = {"mid": 0.6, "high": 0.4}
+    networks = {
+        "a": solved_multi_period_network([40, 50, 60, 80, 90, 100], False, scenarios),
+        "b": solved_multi_period_network([30, 70, 45, 95, 65, 120], False, scenarios),
+    }
+    nc = pypsa.NetworkCollection(
+        list(networks.values()), index=pd.Index(list(networks), name="network")
+    )
+    assert "scenario" in nc.statistics.supply().index.names
+    _assert_collection_matches_individuals(nc, networks, methods=("supply", "opex"))
