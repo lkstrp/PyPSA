@@ -1368,10 +1368,14 @@ class OptimizationAccessor(OptimizationAbstractMixin):
                 n, "Load", "p", n.get_switchable_as_dense("Load", "p_set", sns)
             )
 
-        # line losses
-        if "Line-loss" in n.model.variables:
-            losses = _from_xarray(n.model["Line-loss"].solution, n.c["Line"])
-            flows = n.c.lines.dynamic
+        # passive branch losses, half at each end as in the nodal balance
+        for c in n.passive_branch_components:
+            if f"{c}-loss" not in n.model.variables:
+                continue
+            losses = _from_xarray(n.model[f"{c}-loss"].solution, n.c[c])
+            flows = n.c[c].dynamic
+            # Earlier windows and inactive branches have no loss variable in this
+            # model, so 0 is the right fill.
             losses = losses.reindex_like(flows.p0).fillna(0.0)
             flows.p0 += losses / 2
             flows.p1 += losses / 2

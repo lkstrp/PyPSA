@@ -150,7 +150,7 @@ When passing a dict, the `mode` key selects the method. Additional keys are forw
 
 !!! hint "Hint: Calculating transmission losses"
 
-    The losses can be calculated with `n.lines_t.p0 + n.lines_t.p1`.
+    The losses can be calculated with `n.lines_t.p0 + n.lines_t.p1` for lines and `n.transformers_t.p0 + n.transformers_t.p1` for transformers.
 
 ??? note "Mapping of symbols to component attributes"
 

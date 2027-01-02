@@ -84,11 +84,18 @@ def test_transmission_losses_with_scenarios(ac_dc_stochastic):
 
 
 @pytest.mark.parametrize("mode", ["secants", "tangents"])
-def test_line_flows_with_losses_cover_all_snapshots_and_lines(mode):
+@pytest.mark.parametrize(
+    ("component", "impedance"),
+    [("Line", {"x": 1, "r": 0.5}), ("Transformer", {"x": 0.1, "r": 0.02})],
+)
+def test_branch_flows_with_losses_cover_all_snapshots_and_branches(
+    component, impedance, mode
+):
     n = pypsa.Network(snapshots=range(4))
     n.add("Bus", ["a", "b"], v_nom=380)
-    n.add("Line", "ab", bus0="a", bus1="b", x=1, r=0.5, s_nom=500)
-    n.add("Line", "inactive", bus0="a", bus1="b", x=1, r=0.5, s_nom=500, active=False)
+    branch = {"bus0": "a", "bus1": "b", "s_nom": 500, **impedance}
+    n.add(component, "ab", **branch)
+    n.add(component, "inactive", **branch, active=False)
     n.add("Generator", "gen", bus="a", p_nom=900, marginal_cost=1)
     n.add("Load", "load", bus="b", p_set=[50, 100, 150, 200])
     losses = {"mode": mode}
@@ -97,11 +104,46 @@ def test_line_flows_with_losses_cover_all_snapshots_and_lines(mode):
 
     n.optimize.optimize_with_rolling_horizon(horizon=2, transmission_losses=losses)
 
-    lines = n.c.lines.dynamic
-    np.testing.assert_allclose(lines.p0["ab"], n.c.generators.dynamic.p["gen"])
-    np.testing.assert_allclose(lines.p1["ab"], -n.c.loads.dynamic.p["load"])
-    assert (lines.p0["inactive"] == 0).all()
-    assert (lines.p1["inactive"] == 0).all()
+    flows = n.c[component].dynamic
+    np.testing.assert_allclose(flows.p0["ab"], n.c.generators.dynamic.p["gen"])
+    np.testing.assert_allclose(flows.p1["ab"], [-50, -100, -150, -200])
+    assert (flows.p0["ab"] + flows.p1["ab"]).max() > 0.1
+    assert (flows.p0["inactive"] == 0).all()
+    assert (flows.p1["inactive"] == 0).all()
+
+
+def test_energy_balance_closes_with_transformer_losses():
+    n = pypsa.Network(snapshots=range(2))
+    n.add("Bus", ["a", "b"], v_nom=380)
+    n.add("Transformer", "ab", bus0="a", bus1="b", x=0.1, r=0.02, s_nom=500)
+    n.add("Generator", "gen", bus="a", p_nom=900, marginal_cost=1)
+    n.add("Load", "load", bus="b", p_set=[100, 300])
+
+    n.optimize(transmission_losses=True)
+
+    balance = n.statistics.energy_balance()
+    assert balance.sum() == pytest.approx(0, abs=1e-6)
+    assert balance.xs("Transformer", level="component").sum() < -1
+
+
+def test_transformer_flows_with_losses_in_every_scenario():
+    n = pypsa.Network(snapshots=range(2))
+    n.add("Bus", ["a", "b"], v_nom=380)
+    n.add("Transformer", "ab", bus0="a", bus1="b", x=0.1, r=0.02, s_nom=500)
+    n.add("Generator", "gen", bus="a", p_nom=900, marginal_cost=1)
+    n.add("Load", "load", bus="b", p_set=[100, 300])
+    n.set_scenarios({"low": 0.5, "high": 0.5})
+    n.c.loads.dynamic.p_set[("high", "load")] = [200, 400]
+
+    n.optimize(transmission_losses=True)
+
+    flows = n.c.transformers.dynamic
+    dispatch = n.c.generators.dynamic.p
+    for scenario, load in {"low": [100, 300], "high": [200, 400]}.items():
+        p0, p1 = flows.p0[(scenario, "ab")], flows.p1[(scenario, "ab")]
+        np.testing.assert_allclose(p0, dispatch[(scenario, "gen")])
+        np.testing.assert_allclose(p1, [-p for p in load])
+        assert (p0 + p1).max() > 0.1
 
 
 def test_invalid_params_raise():
